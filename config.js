@@ -33,9 +33,9 @@ class ConfigService {
       this.config = {
         development: {
           backend: {
-            ip: process.env.BACKEND_IP || '192.168.1.99',
+            ip: process.env.BACKEND_IP || '10.179.152.93',
             port: process.env.BACKEND_PORT ? Number(process.env.BACKEND_PORT) : 3001,
-            baseUrl: process.env.BASE_URL || `http://${process.env.BACKEND_IP || '192.168.1.99'}:${process.env.BACKEND_PORT || 3001}`
+            baseUrl: process.env.BASE_URL || `http://${process.env.BACKEND_IP || '10.179.152.93'}:${process.env.BACKEND_PORT || 3001}`
           },
           database: {
             mongodb: process.env.MONGO_URI || 'mongodb+srv://mail2fahmy:0eFaerZ68FMAgkO2@cluster0.gkwxq63.mongodb.net/metermate?retryWrites=true&w=majority&appName=Cluster0'
@@ -53,7 +53,7 @@ class ConfigService {
   }
 
   static get backendIp() {
-    return this.config?.[this.environment]?.backend?.ip || '192.168.1.99';
+    return this.config?.[this.environment]?.backend?.ip || '10.179.152.93';
   }
 
   static get backendPort() {
@@ -61,7 +61,7 @@ class ConfigService {
   }
 
   static get baseUrl() {
-    return this.config?.[this.environment]?.backend?.baseUrl || 'http://192.168.1.99:3001';
+    return this.config?.[this.environment]?.backend?.baseUrl || 'http://10.179.152.93:3001';
   }
 
   static get mongoUri() {
