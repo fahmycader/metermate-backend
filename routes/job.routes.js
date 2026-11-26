@@ -7,7 +7,35 @@ const mongoose = require('mongoose');
 const Job = require('../models/job.model');
 const House = require('../models/house.model');
 const User = require('../models/user.model');
+const MeterReading = require('../models/meterReading.model');
+const { normalizePinnedLocation } = require('../utils/locationUtils');
+const { uniquePhotoUrls } = require('../utils/photoUtils');
+const { createCompletedReadingsCsv } = require('../utils/completedReadingsCsv');
 const { protect } = require('../middleware/auth');
+
+async function savePinnedLocationForFutureJobs(job, pinnedLocation) {
+  const houseFilter = job.house
+    ? { _id: job.house }
+    : job.address?.street && job.address?.postcode
+      ? {
+          address: job.address.street.trim(),
+          postcode: job.address.postcode.trim().toUpperCase(),
+        }
+      : null;
+
+  if (!houseFilter) {
+    return 'The pin was saved to this job only because no linked house was available for future visits.';
+  }
+
+  const house = await House.findOneAndUpdate(
+    houseFilter,
+    { $set: { meterLocation: pinnedLocation } },
+    { new: true, runValidators: true },
+  );
+  return house
+    ? null
+    : 'The pin was saved to this job, but its linked house could not be found for future visits.';
+}
 
 // Helper function to generate next JobID (000001, 000002, etc.)
 async function generateNextJobId() {
@@ -160,7 +188,7 @@ function sortJobsByProximity(jobs) {
   return [...ordered, ...jobsWithoutCoords];
 }
 
-// @route   GET /api/jobs
+// @route   GET /api/trueread/jobs
 // @desc    Get all jobs
 // @access  Private
 router.get('/', protect, async (req, res) => {
@@ -191,7 +219,7 @@ router.get('/', protect, async (req, res) => {
     }
 
     let jobs = await Job.find(query)
-      .populate('house', 'address postcode city county latitude longitude meterType')
+      .populate('house', 'address postcode city county latitude longitude meterType meterLocation')
       .populate('assignedTo', 'firstName lastName username employeeId department')
       .sort({ sequenceNumber: 1, scheduledDate: 1 }) // Sort by sequence number first, then scheduled date
       .limit(limit * 1)
@@ -243,7 +271,7 @@ router.get('/', protect, async (req, res) => {
   }
 });
 
-// @route   POST /api/jobs
+// @route   POST /api/trueread/jobs
 // @desc    Create a new job
 // @access  Private (Admin only)
 router.post('/', protect, async (req, res) => {
@@ -499,7 +527,7 @@ async function geocodeAddress(addressString) {
     
     const response = await axios.get(searchUrl, {
       headers: {
-        'User-Agent': 'MeterMate-App/1.0',
+        'User-Agent': 'TrueRead-App/1.0',
         'Accept-Language': 'en-GB,en'
       },
       timeout: 10000 // Increased timeout for better reliability
@@ -588,7 +616,7 @@ function orderJobsByLocation(jobsWithCoords) {
   return ordered;
 }
 
-// @route   POST /api/jobs/upload-excel
+// @route   POST /api/trueread/jobs/upload-excel
 // @desc    Upload Excel file with job details and create jobs ordered by location
 // @access  Private (Admin only)
 router.post('/upload-excel', protect, excelUpload.single('excelFile'), async (req, res) => {
@@ -929,7 +957,7 @@ router.post('/upload-excel', protect, excelUpload.single('excelFile'), async (re
   }
 });
 
-// @route   GET /api/jobs/assigned
+// @route   GET /api/trueread/jobs/assigned
 // @desc    Get jobs assigned to current user (for mobile app)
 // @access  Private (Meter readers only)
 router.get('/assigned', protect, async (req, res) => {
@@ -955,7 +983,7 @@ router.get('/assigned', protect, async (req, res) => {
     }
 
     let jobs = await Job.find(query)
-      .populate('house', 'address postcode city county latitude longitude meterType')
+      .populate('house', 'address postcode city county latitude longitude meterType meterLocation')
       .populate('assignedTo', 'firstName lastName username employeeId department')
       .sort({ sequenceNumber: 1, scheduledDate: 1 }); // Sort by sequence number first, then scheduled date
 
@@ -978,7 +1006,7 @@ router.get('/assigned', protect, async (req, res) => {
   }
 });
 
-// @route   GET /api/jobs/today
+// @route   GET /api/trueread/jobs/today
 // @desc    Get today's jobs and jobs scheduled up to 2 days in the future (for mobile app)
 // @access  Private (Meter readers only)
 router.get('/today', protect, async (req, res) => {
@@ -1015,7 +1043,7 @@ router.get('/today', protect, async (req, res) => {
     }
 
     let jobs = await Job.find(query)
-      .populate('house', 'address postcode city county latitude longitude meterType')
+      .populate('house', 'address postcode city county latitude longitude meterType meterLocation')
       .populate('assignedTo', 'firstName lastName username employeeId department')
       .sort({ sequenceNumber: 1, scheduledDate: 1 }); // Sort by sequence number first, then scheduled date
     // createdAt is automatically included via timestamps: true in the model
@@ -1062,7 +1090,7 @@ router.get('/today', protect, async (req, res) => {
   }
 });
 
-// @route   GET /api/jobs/today-geo
+// @route   GET /api/trueread/jobs/today-geo
 // @desc    Get today's jobs and jobs scheduled up to 2 days in the future, sorted by geographical distance
 // @access  Private (Meter readers only)
 router.get('/today-geo', protect, async (req, res) => {
@@ -1099,7 +1127,7 @@ router.get('/today-geo', protect, async (req, res) => {
     }
 
     let jobs = await Job.find(query)
-      .populate('house', 'address postcode city county latitude longitude meterType')
+      .populate('house', 'address postcode city county latitude longitude meterType meterLocation')
       .populate('assignedTo', 'firstName lastName username employeeId department')
       .sort({ sequenceNumber: 1, scheduledDate: 1 }); // Sort by sequence number first, then scheduled date
 
@@ -1177,7 +1205,7 @@ function calculateDistance(lat1, lon1, lat2, lon2) {
   return distance;
 }
 
-// @route   GET /api/jobs/my-count
+// @route   GET /api/trueread/jobs/my-count
 // @desc    Get job counts for current user (meter readers only)
 // @access  Private (Meter readers only)
 router.get('/my-count', protect, async (req, res) => {
@@ -1278,7 +1306,7 @@ router.get('/my-count', protect, async (req, res) => {
   }
 });
 
-// @route   GET /api/jobs/user/:userId/count
+// @route   GET /api/trueread/jobs/user/:userId/count
 // @desc    Get job counts for a specific user (where department === 'meter')
 // @access  Private (Admin only)
 router.get('/user/:userId/count', protect, async (req, res) => {
@@ -1390,7 +1418,7 @@ router.get('/user/:userId/count', protect, async (req, res) => {
   }
 });
 
-// @route   GET /api/jobs/debug-data
+// @route   GET /api/trueread/jobs/debug-data
 // @desc    Debug endpoint to check job data (Admin only)
 // @access  Private (Admin only)
 router.get('/debug-data', protect, async (req, res) => {
@@ -1475,7 +1503,7 @@ router.get('/debug-data', protect, async (req, res) => {
   }
 });
 
-// @route   PUT /api/jobs/:id/test-complete
+// @route   PUT /api/trueread/jobs/:id/test-complete
 // @desc    Test endpoint to mark a job as completed (for debugging)
 // @access  Private (Admin only)
 router.put('/:id/test-complete', protect, async (req, res) => {
@@ -1519,7 +1547,7 @@ router.put('/:id/test-complete', protect, async (req, res) => {
   }
 });
 
-// @route   GET /api/jobs/wage-report
+// @route   GET /api/trueread/jobs/wage-report
 // @desc    Get wage calculation report for all users (Admin only)
 // @access  Private (Admin only)
 router.get('/wage-report', protect, async (req, res) => {
@@ -1664,7 +1692,7 @@ router.get('/wage-report', protect, async (req, res) => {
   }
 });
 
-// @route   GET /api/jobs/mileage-report
+// @route   GET /api/trueread/jobs/mileage-report
 // @desc    Get mileage report for all users (Admin only)
 // @access  Private (Admin only)
 router.get('/mileage-report', protect, async (req, res) => {
@@ -1845,7 +1873,62 @@ router.get('/mileage-report', protect, async (req, res) => {
   }
 });
 
-// @route   GET /api/jobs/:id
+// @route   GET /api/trueread/jobs/export/csv
+// @desc    Export completed jobs and their meter readings as CSV
+// @access  Private
+router.get('/export/csv', protect, async (req, res) => {
+  try {
+    const query = { status: 'completed' };
+
+    if (req.user.role === 'meter_reader') {
+      if (req.query.assignedTo && req.query.assignedTo !== req.user.id) {
+        return res.status(403).json({ message: 'Access denied' });
+      }
+      query.assignedTo = req.user.id;
+    } else if (req.query.assignedTo) {
+      if (!mongoose.Types.ObjectId.isValid(req.query.assignedTo)) {
+        return res.status(400).json({ message: 'Invalid operative ID' });
+      }
+      query.assignedTo = req.query.assignedTo;
+    }
+
+    const jobs = await Job.find(query)
+      .populate('house', 'address postcode city county meterLocation')
+      .populate('assignedTo', 'firstName lastName username employeeId')
+      .sort({ completedDate: -1 })
+      .lean();
+    const readings = jobs.length > 0
+      ? await MeterReading.find({ jobId: { $in: jobs.map((job) => job._id) } })
+        .populate('meterReader', 'firstName lastName employeeId')
+        .sort({ readingDate: 1 })
+        .lean()
+      : [];
+    const readingsByJob = new Map();
+
+    for (const reading of readings) {
+      const jobId = String(reading.jobId);
+      const jobReadings = readingsByJob.get(jobId) || [];
+      jobReadings.push(reading);
+      readingsByJob.set(jobId, jobReadings);
+    }
+
+    const csv = createCompletedReadingsCsv(jobs, readingsByJob);
+    const dateStamp = new Date().toISOString().slice(0, 10);
+    res
+      .status(200)
+      .set({
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="trueread-completed-readings-${dateStamp}.csv"`,
+        'Cache-Control': 'private, no-store',
+      })
+      .send(csv);
+  } catch (error) {
+    console.error('Export completed readings CSV error:', error);
+    res.status(500).json({ message: 'Could not export completed readings' });
+  }
+});
+
+// @route   GET /api/trueread/jobs/:id
 // @desc    Get a single job
 // @access  Private
 router.get('/:id', protect, async (req, res) => {
@@ -1856,7 +1939,7 @@ router.get('/:id', protect, async (req, res) => {
     }
 
     const job = await Job.findById(req.params.id)
-      .populate('house', 'address postcode city county latitude longitude meterType')
+      .populate('house', 'address postcode city county latitude longitude meterType meterLocation')
       .populate('assignedTo', 'firstName lastName username employeeId department');
 
     if (!job) {
@@ -1891,7 +1974,7 @@ router.get('/:id', protect, async (req, res) => {
   }
 });
 
-// @route   PUT /api/jobs/:id
+// @route   PUT /api/trueread/jobs/:id
 // @desc    Update a job
 // @access  Private
 router.put('/:id', protect, async (req, res) => {
@@ -1912,7 +1995,7 @@ router.put('/:id', protect, async (req, res) => {
       req.body,
       { new: true }
     )
-      .populate('house', 'address postcode city county latitude longitude meterType')
+      .populate('house', 'address postcode city county latitude longitude meterType meterLocation')
       .populate('assignedTo', 'firstName lastName username employeeId department');
 
     res.json(updatedJob);
@@ -1938,7 +2021,7 @@ router.put('/:id', protect, async (req, res) => {
   }
 });
 
-// @route   PUT /api/jobs/:id/complete
+// @route   PUT /api/trueread/jobs/:id/complete
 // @desc    Complete a job with location and distance data
 // @access  Private
 router.put('/:id/complete', protect, async (req, res) => {
@@ -1975,6 +2058,15 @@ router.put('/:id/complete', protect, async (req, res) => {
       noAccessReason,
       customerRead
     } = req.body;
+
+    let normalizedPinnedLocation = null;
+    if (req.body.pinnedLocation != null) {
+      try {
+        normalizedPinnedLocation = normalizePinnedLocation(req.body.pinnedLocation);
+      } catch (error) {
+        return res.status(400).json({ message: error.message });
+      }
+    }
 
     const job = await Job.findById(req.params.id);
     
@@ -2156,11 +2248,7 @@ router.put('/:id/complete', protect, async (req, res) => {
     }
     
     // Combine all possible photo sources
-    const incomingPhotos = [
-      ...(Array.isArray(photos) ? photos : photos ? [photos] : []),
-      ...(Array.isArray(photoUrls) ? photoUrls : photoUrls ? [photoUrls] : []),
-      ...photosFromMeterReadings
-    ].filter(p => p !== null && p !== undefined && String(p).trim() !== '');
+    const incomingPhotos = uniquePhotoUrls(photos, photoUrls, photosFromMeterReadings).slice(0, 2);
     
     console.log('🔍 All photo sources combined:', {
       photos: photos,
@@ -2278,20 +2366,27 @@ router.put('/:id/complete', protect, async (req, res) => {
       
       // If job already has meterPhotos, merge them (don't overwrite)
       if (job.meterPhotos && Array.isArray(job.meterPhotos) && job.meterPhotos.length > 0) {
-        // Only add new photos that don't already exist
-        const existingUrls = job.meterPhotos.map(mp => mp.photoUrl);
-        processedMeterPhotos = [
-          ...job.meterPhotos,
-          ...processedMeterPhotos.filter(mp => !existingUrls.includes(mp.photoUrl))
-        ];
+        const seenUrls = new Set();
+        processedMeterPhotos = [...job.meterPhotos, ...processedMeterPhotos].filter((meterPhoto) => {
+          const url = meterPhoto?.photoUrl?.trim();
+          if (!url || seenUrls.has(url)) return false;
+          seenUrls.add(url);
+          return true;
+        });
       }
     } else if (job.meterPhotos && Array.isArray(job.meterPhotos) && job.meterPhotos.length > 0) {
       // If no new photos but existing meterPhotos, keep them and extract URLs for photos array
-      processedMeterPhotos = job.meterPhotos;
-      processedPhotos = job.meterPhotos.map(mp => mp.photoUrl).filter(url => url);
+      const seenUrls = new Set();
+      processedMeterPhotos = job.meterPhotos.filter((meterPhoto) => {
+        const url = meterPhoto?.photoUrl?.trim();
+        if (!url || seenUrls.has(url)) return false;
+        seenUrls.add(url);
+        return true;
+      });
+      processedPhotos = uniquePhotoUrls(processedMeterPhotos.map(mp => mp.photoUrl));
     } else if (job.photos && Array.isArray(job.photos) && job.photos.length > 0) {
       // If no new photos but existing photos, keep them
-      processedPhotos = job.photos;
+      processedPhotos = uniquePhotoUrls(job.photos);
     }
 
     // Build updateData - photos will be added after processing
@@ -2305,6 +2400,7 @@ router.put('/:id/complete', protect, async (req, res) => {
       ...(noAccessReason && { noAccessReason }),
       ...(meterReadings && { meterReadings }),
       ...(location && { location }),
+      ...(normalizedPinnedLocation && { pinnedLocation: normalizedPinnedLocation }),
       ...(distanceTraveled && { distanceTraveled: calculatedDistance }),
       ...(startLocation && { startLocation }),
       ...(endLocation && { endLocation }),
@@ -2413,7 +2509,17 @@ router.put('/:id/complete', protect, async (req, res) => {
       { new: true, runValidators: true }
     )
       .populate('assignedTo', 'firstName lastName username employeeId department')
-      .populate('house', 'address postcode city county latitude longitude meterType');
+      .populate('house', 'address postcode city county latitude longitude meterType meterLocation');
+
+    let locationWarning;
+    if (normalizedPinnedLocation) {
+      try {
+        locationWarning = await savePinnedLocationForFutureJobs(job, normalizedPinnedLocation);
+      } catch (error) {
+        console.error('Job completed, but the pinned meter location could not be saved for future visits:', error);
+        locationWarning = 'The job was completed, but the pinned location could not be saved for future visits.';
+      }
+    }
 
     // Verify photos were saved
     if (updatedJob) {
@@ -2694,7 +2800,8 @@ router.put('/:id/complete', protect, async (req, res) => {
     res.json({
       success: true,
       job: updatedJob,
-      message: 'Job completed successfully'
+      message: 'Job completed successfully',
+      ...(locationWarning && { locationWarning })
     });
   } catch (error) {
     console.error('Complete job error:', error);
@@ -2702,7 +2809,7 @@ router.put('/:id/complete', protect, async (req, res) => {
   }
 });
 
-// @route   POST /api/jobs/:id/start
+// @route   POST /api/trueread/jobs/:id/start
 // @desc    Start a job with location tracking
 // @access  Private (Meter readers only)
 router.post('/:id/start', protect, async (req, res) => {
@@ -2806,7 +2913,7 @@ router.post('/:id/start', protect, async (req, res) => {
   }
 });
 
-// @route   POST /api/jobs/:id/complete
+// @route   POST /api/trueread/jobs/:id/complete
 // @desc    Complete a job with location tracking and meter readings
 // @access  Private (Meter readers only)
 router.post('/:id/complete', protect, async (req, res) => {
@@ -2841,9 +2948,17 @@ router.post('/:id/complete', protect, async (req, res) => {
     });
 
     const { endLocation, distanceTraveled, locationHistory, meterReadings, photoUrls, photos } = req.body;
+    let normalizedPinnedLocation = null;
+    if (req.body.pinnedLocation != null) {
+      try {
+        normalizedPinnedLocation = normalizePinnedLocation(req.body.pinnedLocation);
+      } catch (error) {
+        return res.status(400).json({ message: error.message });
+      }
+    }
 
     // Process photoUrls or photos - filter and validate
-    const incomingPhotos = photoUrls || photos || [];
+    const incomingPhotos = uniquePhotoUrls(photoUrls, photos).slice(0, 2);
     let processedPhotos = [];
     let processedMeterPhotos = [];
     
@@ -2881,6 +2996,9 @@ router.post('/:id/complete', protect, async (req, res) => {
       locationHistory: locationHistory || [],
       meterReadings: meterReadings || {}
     };
+    if (normalizedPinnedLocation) {
+      updateData.pinnedLocation = normalizedPinnedLocation;
+    }
 
     // Always save photos if we have processed photos
     if (processedPhotos.length > 0) {
@@ -2904,12 +3022,25 @@ router.post('/:id/complete', protect, async (req, res) => {
       req.params.id,
       updateData,
       { new: true }
-    ).populate('assignedTo', 'firstName lastName username employeeId department');
+    )
+      .populate('assignedTo', 'firstName lastName username employeeId department')
+      .populate('house', 'address postcode city county latitude longitude meterType meterLocation');
+
+    let locationWarning;
+    if (normalizedPinnedLocation) {
+      try {
+        locationWarning = await savePinnedLocationForFutureJobs(job, normalizedPinnedLocation);
+      } catch (error) {
+        console.error('Job completed, but the pinned meter location could not be saved for future visits:', error);
+        locationWarning = 'The job was completed, but the pinned location could not be saved for future visits.';
+      }
+    }
 
     res.json({
       success: true,
       message: 'Job completed successfully',
-      job: updatedJob
+      job: updatedJob,
+      ...(locationWarning && { locationWarning })
     });
   } catch (error) {
     console.error('Complete job error:', error);
@@ -2917,7 +3048,7 @@ router.post('/:id/complete', protect, async (req, res) => {
   }
 });
 
-// @route   POST /api/jobs/:id/location
+// @route   POST /api/trueread/jobs/:id/location
 // @desc    Update job location during tracking
 // @access  Private (Meter readers only)
 router.post('/:id/location', protect, async (req, res) => {
@@ -2963,7 +3094,7 @@ router.post('/:id/location', protect, async (req, res) => {
   }
 });
 
-// @route   GET /api/jobs/:id/location
+// @route   GET /api/trueread/jobs/:id/location
 // @desc    Get job location data
 // @access  Private
 router.get('/:id/location', protect, async (req, res) => {
@@ -2996,7 +3127,7 @@ router.get('/:id/location', protect, async (req, res) => {
   }
 });
 
-// @route   DELETE /api/jobs/bulk
+// @route   DELETE /api/trueread/jobs/bulk
 // @desc    Delete multiple jobs by IDs
 // @access  Private (Admin only)
 // NOTE: This route must be defined BEFORE /:id route to avoid route matching conflicts
@@ -3088,7 +3219,7 @@ router.delete('/bulk', protect, async (req, res) => {
   }
 });
 
-// @route   DELETE /api/jobs/:id
+// @route   DELETE /api/trueread/jobs/:id
 // @desc    Delete a job
 // @access  Private (Admin only)
 // NOTE: This route must be defined AFTER /bulk route to avoid route matching conflicts
@@ -3128,7 +3259,7 @@ router.delete('/:id', protect, async (req, res) => {
   }
 });
 
-// @route   DELETE /api/jobs/user/:userId
+// @route   DELETE /api/trueread/jobs/user/:userId
 // @desc    Delete all jobs assigned to a specific user
 // @access  Private (Admin only)
 router.delete('/user/:userId', protect, async (req, res) => {

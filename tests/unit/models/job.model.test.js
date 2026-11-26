@@ -303,6 +303,43 @@ describe('Job Model', () => {
   });
 
   describe('Job Default Values', () => {
+    it('does not default a pinned location for a job without one', () => {
+      const job = new Job({
+        jobType: 'electricity',
+        address: {
+          street: '123 Main St',
+          city: 'New York',
+          state: 'NY',
+          postcode: '10001',
+        },
+        assignedTo: testUser._id,
+        scheduledDate: new Date(),
+      });
+
+      expect(job.pinnedLocation?.source).toBeUndefined();
+      expect(job.pinnedLocation?.latitude).toBeUndefined();
+      expect(job.pinnedLocation?.longitude).toBeUndefined();
+    });
+
+    it('keeps zero-valued coordinates for an explicitly pinned location', () => {
+      const job = new Job({
+        jobType: 'electricity',
+        address: {
+          street: '123 Main St',
+          city: 'New York',
+          state: 'NY',
+          postcode: '10001',
+        },
+        assignedTo: testUser._id,
+        scheduledDate: new Date(),
+        pinnedLocation: { latitude: 0, longitude: 0, source: 'manual' },
+      });
+
+      expect(job.pinnedLocation.latitude).toBe(0);
+      expect(job.pinnedLocation.longitude).toBe(0);
+      expect(job.pinnedLocation.source).toBe('manual');
+    });
+
     it('should set default values correctly', async () => {
       const job = new Job({
         jobType: 'electricity',
